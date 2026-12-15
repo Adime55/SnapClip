@@ -13,7 +13,7 @@
 
 ## 快速下载安装（推荐普通用户）
 
-1. 前往 [**Releases 最新版本页**](https://github.com/Adime55/SnapClip/releases/latest) 下载 `轻匣_v1.0.0_macOS通用版.dmg`（支持 Apple Silicon M 系列与 Intel Mac）。
+1. 前往 [**Releases 最新版本页**](https://github.com/Adime55/SnapClip/releases/latest) 下载 `SnapClip-v1.0.0-macOS-Universal.dmg`（仅 5.3 MB，支持 Apple Silicon M 系列与 Intel Mac）。
 2. 双击 DMG，将 **`轻匣.app`** 拖进 **`Applications（应用程序）`** 文件夹。
 3. 首次打开若 macOS 提示“无法验证开发者”：
    - 先点「完成 / 好」关闭弹窗；
