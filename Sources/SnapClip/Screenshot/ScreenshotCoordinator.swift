@@ -69,6 +69,20 @@ final class ScreenshotCoordinator {
     private var captureGlobalEscMonitor: Any?
     private var delayedCaptureWork: DispatchWorkItem?
 
+    var isActive: Bool { isCapturing }
+
+    private static let saveFilenameFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyyMMdd_HHmmss"
+        return df
+    }()
+
+    /// 可单元测试的截图贴图单键判定（仅裸按 P 触发）
+    static func shouldTriggerPinShortcut(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        let relevant = flags.intersection([.command, .shift, .option, .control])
+        return keyCode == 35 && relevant.isEmpty
+    }
+
     private init() {}
 
     /// 延迟 N 秒截图（专用于截取右键菜单、悬停气泡等按热键即消失的界面）
@@ -98,6 +112,13 @@ final class ScreenshotCoordinator {
         delayedCaptureWork = nil
         guard !isCapturing else { return }
         isCapturing = true
+
+        // 选区态互斥：若正处于录屏选区遮罩，先自动退出录屏选区避免两层全屏窗叠加抢键（正式录屏中照常放行以便录教程）
+        Task { @MainActor in
+            if RecordingCoordinator.shared.phase == .selecting {
+                RecordingCoordinator.shared.cancelSelection()
+            }
+        }
 
         FocusPasteEngine.shared.capturePreviousApp()
         // 若用户未固定主浮窗则截图前先收起；若主动点了图钉固定（例如截教程演示图），则保留浮窗入画
@@ -420,6 +441,12 @@ final class ScreenshotCoordinator {
                 return true
             }
             return false
+        case 35 where Self.shouldTriggerPinShortcut(keyCode: event.keyCode, flags: flags): // P 一键贴图置顶到桌面
+            if activeEntry?.canvas.selectionRect != nil {
+                finishWithPin()
+                return true
+            }
+            return false
         case 36, 76: // Return / Enter -> 确认复制截图
             if activeEntry?.canvas.selectionRect != nil {
                 finishWithCopy()
@@ -623,9 +650,7 @@ final class ScreenshotCoordinator {
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd_HHmmss"
-        panel.nameFieldStringValue = "SnapClip_\(df.string(from: Date())).png"
+        panel.nameFieldStringValue = "SnapClip_\(Self.saveFilenameFormatter.string(from: Date())).png"
         panel.directoryURL = URL(fileURLWithPath: AppSettings.shared.screenshotSaveDirectory)
 
         NSApp.activate(ignoringOtherApps: true)

@@ -129,6 +129,35 @@ enum TranslationService {
         return cjkRatio >= 0.28 ? .en : .zhHans
     }
 
+    /// 可单元测试的精准源语种检测（支持中/日/韩/英，避免兜底通道将日韩文本误判为英文）
+    static func detectSourceLanguageCode(for text: String) -> String {
+        var cjkCount = 0
+        var kanaCount = 0
+        var hangulCount = 0
+        var letterCount = 0
+
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x3040...0x30FF).contains(v) {
+                kanaCount += 1
+                letterCount += 1
+            } else if (0xAC00...0xD7AF).contains(v) {
+                hangulCount += 1
+                letterCount += 1
+            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                cjkCount += 1
+                letterCount += 1
+            } else if CharacterSet.letters.contains(scalar) {
+                letterCount += 1
+            }
+        }
+
+        if kanaCount >= 2 { return "ja" }
+        if hangulCount >= 2 { return "ko" }
+        guard letterCount > 0 else { return "en" }
+        return (Double(cjkCount) / Double(letterCount)) >= 0.28 ? "zh-CN" : "en"
+    }
+
     static func languageDisplayName(code: String) -> String {
         let lower = code.lowercased()
         if lower.hasPrefix("zh") { return "中文" }
@@ -260,9 +289,17 @@ enum TranslationService {
 
     // MARK: - Private Network Calls
 
-    private static let session: URLSession = {
+    private static let primarySession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6.5
+        // 主通道收紧至 3.5s：国内无代理用户无需干等 6.5s，更快切入兜底通道
+        cfg.timeoutIntervalForRequest = 3.5
+        cfg.timeoutIntervalForResource = 7.0
+        return URLSession(configuration: cfg)
+    }()
+
+    private static let fallbackSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 6.0
         cfg.timeoutIntervalForResource = 12.0
         return URLSession(configuration: cfg)
     }()
@@ -284,7 +321,7 @@ enum TranslationService {
         var req = URLRequest(url: url)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await primarySession.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw TranslationServiceError.networkUnavailable
         }
@@ -298,40 +335,48 @@ enum TranslationService {
         text: String,
         target: TranslationTargetLanguage
     ) async throws -> TranslationOutcome {
-        let inferredSource = detectDefaultTargetLanguage(for: text) == .en ? "zh-CN" : "en"
+        let inferredSource = detectSourceLanguageCode(for: text)
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let units = lines.count <= 6 ? lines : [text]
 
-        var pairs: [BilingualSegment] = []
-        var translatedLines: [String] = []
+        // 多行分段并发翻译，大幅降低无代理环境下的总耗时
+        let indexedResults: [(Int, String, String)] = try await withThrowingTaskGroup(of: (Int, String, String).self) { group in
+            for (i, unit) in units.enumerated() {
+                group.addTask {
+                    let trimmedUnit = String(unit.prefix(480))
+                    var comps = URLComponents(string: "https://api.mymemory.translated.net/get")!
+                    comps.queryItems = [
+                        URLQueryItem(name: "q", value: trimmedUnit),
+                        URLQueryItem(name: "langpair", value: "\(inferredSource)|\(target.myMemoryCode)")
+                    ]
+                    guard let url = comps.url else { throw TranslationServiceError.invalidResponse }
 
-        for (i, unit) in units.enumerated() {
-            let trimmedUnit = String(unit.prefix(480))
-            var comps = URLComponents(string: "https://api.mymemory.translated.net/get")!
-            comps.queryItems = [
-                URLQueryItem(name: "q", value: trimmedUnit),
-                URLQueryItem(name: "langpair", value: "\(inferredSource)|\(target.myMemoryCode)")
-            ]
-            guard let url = comps.url else { throw TranslationServiceError.invalidResponse }
-
-            let (data, response): (Data, URLResponse)
-            do {
-                (data, response) = try await session.data(from: url)
-            } catch {
-                throw TranslationServiceError.networkUnavailable
+                    let (data, response): (Data, URLResponse)
+                    do {
+                        (data, response) = try await fallbackSession.data(from: url)
+                    } catch {
+                        throw TranslationServiceError.networkUnavailable
+                    }
+                    guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let respData = json["responseData"] as? [String: Any],
+                          let translated = respData["translatedText"] as? String else {
+                        throw TranslationServiceError.invalidResponse
+                    }
+                    return (i, unit, translated.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
             }
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let respData = json["responseData"] as? [String: Any],
-                  let translated = respData["translatedText"] as? String else {
-                throw TranslationServiceError.invalidResponse
+            var collected: [(Int, String, String)] = []
+            for try await entry in group {
+                collected.append(entry)
             }
-            let clean = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-            translatedLines.append(clean)
-            pairs.append(BilingualSegment(id: "seg-\(i)", original: unit, translated: clean))
+            return collected.sorted { $0.0 < $1.0 }
         }
+
+        let pairs = indexedResults.map { BilingualSegment(id: "seg-\($0.0)", original: $0.1, translated: $0.2) }
+        let translatedLines = indexedResults.map(\.2)
 
         return TranslationOutcome(
             sourceText: text,

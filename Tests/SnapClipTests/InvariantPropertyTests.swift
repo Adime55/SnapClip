@@ -1009,4 +1009,31 @@ final class InvariantPropertyTests: XCTestCase {
         )
         XCTAssertEqual(movedCrossDisplay, NSPoint(x: -300, y: 300))
     }
+
+    // MARK: - INV-24: Pin P shortcut, stale hover-preview decode skipping & multilingual fallback source detection
+
+    func testPinShortcutHoverStaleDecodeGateAndTranslationSourceDetection() {
+        // 1. 截图内裸按 P 一键贴图，带修饰键绝不误触
+        XCTAssertTrue(ScreenshotCoordinator.shouldTriggerPinShortcut(keyCode: 35, flags: []))
+        XCTAssertTrue(ScreenshotCoordinator.shouldTriggerPinShortcut(keyCode: 35, flags: [.capsLock]))
+        XCTAssertFalse(ScreenshotCoordinator.shouldTriggerPinShortcut(keyCode: 35, flags: [.command]))
+        XCTAssertFalse(ScreenshotCoordinator.shouldTriggerPinShortcut(keyCode: 18, flags: []))
+
+        // 2. 剪贴板悬停大图过期解码跳过不变量：滑走后必须立即跳过旧图解码
+        XCTAssertFalse(
+            ClipboardHoverPreviewController.shouldSkipStaleDecode(requestedItemId: "img-2", currentPendingItemId: "img-2")
+        )
+        XCTAssertTrue(
+            ClipboardHoverPreviewController.shouldSkipStaleDecode(requestedItemId: "img-1", currentPendingItemId: "img-2")
+        )
+        XCTAssertTrue(
+            ClipboardHoverPreviewController.shouldSkipStaleDecode(requestedItemId: "img-1", currentPendingItemId: nil)
+        )
+
+        // 3. 翻译兜底源语种精准识别（中/日/韩/英）
+        XCTAssertEqual(TranslationService.detectSourceLanguageCode(for: "轻匣四合一截图工具"), "zh-CN")
+        XCTAssertEqual(TranslationService.detectSourceLanguageCode(for: "スクリーンショット翻訳ツール"), "ja")
+        XCTAssertEqual(TranslationService.detectSourceLanguageCode(for: "스크린샷 번역 도구"), "ko")
+        XCTAssertEqual(TranslationService.detectSourceLanguageCode(for: "Native macOS screenshot utility"), "en")
+    }
 }

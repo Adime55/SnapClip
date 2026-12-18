@@ -720,7 +720,8 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let systemWide = AXUIElementCreateSystemWide()
         var focusedObj: CFTypeRef?
         guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedObj) == .success,
-              let focused = focusedObj else {
+              let focused = focusedObj,
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             return nil
         }
         let element = focused as! AXUIElement
@@ -729,7 +730,9 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         var sizeVal: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posVal) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeVal) == .success,
-              let posRef = posVal, let sizeRef = sizeVal else {
+              let posRef = posVal, let sizeRef = sizeVal,
+              CFGetTypeID(posRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
             return nil
         }
 

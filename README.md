@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Universal%205.3MB-000000?logo=apple)](https://github.com/Adime55/SnapClip/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64%20原生版-0078D6?logo=windows&logoColor=white)](https://github.com/Adime55/snapclip-windows)
 [![Swift](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-100%25%20Native-F05138?logo=swift&logoColor=white)](#硬核工程实力)
-[![Tests](https://img.shields.io/badge/Invariant%20Tests-18%20Passed-34C759)](#从源码构建开发者)
+[![Tests](https://img.shields.io/badge/Invariant%20Tests-20%20Passed-34C759)](#从源码构建开发者)
 [![License](https://img.shields.io/badge/License-MIT-5E5CE6)](./LICENSE)
 
 [**一键下载 macOS / Windows 安装包**](https://github.com/Adime55/SnapClip/releases/latest) · [**Windows 源码仓库**](https://github.com/Adime55/snapclip-windows) · [**快捷键肌肉记忆**](#默认快捷键速查) · [**反馈与交流**](#反馈交流与请作者喝咖啡)
@@ -45,8 +45,8 @@
 
 | 平台 | 安装包文件 | 适用系统 | 源码仓库 |
 | :--- | :--- | :--- | :--- |
-| **macOS 通用版** | [**`SnapClip-v1.0.0-macOS-Universal.dmg`**](https://github.com/Adime55/SnapClip/releases/download/v1.0.0/SnapClip-v1.0.0-macOS-Universal.dmg)（`5.3 MB`） | macOS 14.0+（Apple Silicon M 系列 & Intel） | 本仓库（SwiftUI + AppKit） |
-| **Windows 64 位** | [**`SnapClip-v1.0.0-Windows-x64-Setup.exe`**](https://github.com/Adime55/SnapClip/releases/download/v1.0.0/SnapClip-v1.0.0-Windows-x64-Setup.exe)（自包含免配环境） | Windows 10 / 11 (x64) | [**Adime55/snapclip-windows**](https://github.com/Adime55/snapclip-windows)（C# .NET 8 WPF） |
+| **macOS 通用版** | [**`SnapClip-v1.0.1-macOS-Universal.dmg`**](https://github.com/Adime55/SnapClip/releases/download/v1.0.1/SnapClip-v1.0.1-macOS-Universal.dmg)（`5.3 MB`） | macOS 14.0+（Apple Silicon M 系列 & Intel） | 本仓库（SwiftUI + AppKit） |
+| **Windows 64 位** | [**`SnapClip-v1.0.0-Windows-x64-Setup.exe`**](https://github.com/Adime55/SnapClip/releases/download/v1.0.1/SnapClip-v1.0.0-Windows-x64-Setup.exe)（自包含免配环境） | Windows 10 / 11 (x64) | [**Adime55/snapclip-windows**](https://github.com/Adime55/snapclip-windows)（C# .NET 8 WPF） |
 
 <details>
 <summary><b>macOS 首次打开提示“无法验证开发者”怎么 10 秒解决？（点击展开）</b></summary>
@@ -120,7 +120,7 @@
 
 - **零第三方重依赖**：macOS 版纯 SwiftPM + 系统原生框架（SwiftUI / AppKit / ScreenCaptureKit / VideoToolbox / Vision / SQLite3），通用版 DMG 压缩后仅 **5.3 MB**。
 - **全套 Apple Liquid Glass 视觉统一**：主浮窗、截图工具栏、录屏选区与悬浮计时条、右键菜单、全局悬停快捷键气泡（Tooltip）、设置页全面适配浅色与深色模式。
-- **18 项不变量 & 属性回归测试**（[InvariantPropertyTests.swift](./Tests/SnapClipTests/InvariantPropertyTests.swift)）：覆盖热键防冲突、双击状态机纯度、浮窗防遮挡底部输入框、硬件编码 `NV12 + RealTime` 与背压丢帧闸门、录屏时间轴裁切安全、短语外键自愈与拖拽排序、双语翻译解析等核心铁律。
+- **20 项不变量 & 属性回归测试**（[InvariantPropertyTests.swift](./Tests/SnapClipTests/InvariantPropertyTests.swift)）：覆盖热键防冲突与双引擎防吞键、双击状态机纯度、浮窗防遮挡底部输入框、硬件编码 `NV12 + RealTime` 与背压丢帧闸门、录屏时间轴裁切安全、贴图自由拖拽与 `P` 键直达、剪贴板悬停大图防排队瞬显、短语外键自愈与拖拽排序、多语种翻译解析等核心铁律。
 - **100% 透明隐私**：全部历史与短语仅存于本地 `~/Library/Application Support/SnapClip/` 的 SQLite 中；正常运行零联网、零统计埋点（仅主动点截图「对照翻译」时才请求翻译接口）。
 
 ---

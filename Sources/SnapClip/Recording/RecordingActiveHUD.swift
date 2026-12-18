@@ -57,6 +57,12 @@ final class RecordingBorderOverlayWindow: NSPanel {
     }
 }
 
+/// 支持首次点击且允许非按钮区域丝滑拖拽的悬浮控制胶囊容器（修复 FirstMouseHostingView 阻断背景拖动的问题）
+private final class DraggableHUDHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// 录制中悬浮可拖拽 Apple Liquid Glass 控制胶囊（同样被 ScreenCaptureKit 自动排除绝不入画）
 @objc(SnapClipRecordingControlHUDWindow)
 final class RecordingControlHUDWindow: NSPanel {
@@ -77,7 +83,7 @@ final class RecordingControlHUDWindow: NSPanel {
             onStop: onStop,
             onDiscard: onDiscard
         )
-        let hosting = FirstMouseHostingView(rootView: view)
+        let hosting = DraggableHUDHostingView(rootView: view)
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
 
@@ -200,6 +206,7 @@ private struct RecordingControlHUDView: View {
             ZStack {
                 VisualEffectBackground(material: .popover, blendingMode: .behindWindow)
                 LiquidGlass.panelTint(colorScheme)
+                WindowDragAreaView()
             }
             .clipShape(Capsule())
         }

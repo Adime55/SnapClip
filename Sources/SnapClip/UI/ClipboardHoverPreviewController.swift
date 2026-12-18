@@ -9,32 +9,88 @@ private final class HoverPreviewRenderState: ObservableObject {
     @Published var cardSize: NSSize = NSSize(width: 280, height: 220)
 }
 
+@objc(SnapClipHoverPreviewPanel)
+private final class HoverPreviewFloatingPanel: NSPanel {}
+
 /// 剪贴板图片悬浮放大预览窗控制器：
-/// 鼠标悬停在剪贴板图片条目上时，自动在主浮窗左侧平滑弹出高清大图卡片（左侧空间不足时自动翻至右侧），
-/// 单实例复用 NSHostingView（列表间滑过 0 视图树重建开销），ignoresMouseEvents = true 绝不抢焦点或闪烁。
+/// 鼠标悬停在剪贴板图片条目上时，自动在主浮窗左侧平滑弹出高清大图卡片（左侧空间不足时自动翻至右侧）；
+/// 优化：并发异步解码 + 跳过过期任务 + 0ms 缩略图先显后无感升清 + 打开浮窗自动预热前 6 张，彻底根治显示慢/偶发不显示。
 final class ClipboardHoverPreviewController {
     static let shared = ClipboardHoverPreviewController()
 
     private let imageCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 18
-        cache.totalCostLimit = 36 * 1024 * 1024
+        cache.countLimit = 36
+        cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
 
-    private let decodeQueue = DispatchQueue(label: "local.adime.SnapClip.hoverPreviewDecode", qos: .userInitiated)
-    private var panel: NSPanel?
+    private let decodeQueue = DispatchQueue(
+        label: "local.adime.SnapClip.hoverPreviewDecode",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private let prewarmQueue = DispatchQueue(
+        label: "local.adime.SnapClip.hoverPreviewPrewarm",
+        qos: .utility
+    )
+    private let stateLock = NSLock()
+    private var _pendingItemId: String?
+
+    private var panel: HoverPreviewFloatingPanel?
     private var hostingView: NSHostingView<ClipboardHoverPreviewCard>?
     private let renderState = HoverPreviewRenderState()
     private var showWork: DispatchWorkItem?
     private var hideWork: DispatchWorkItem?
     private var activeItemId: String?
-    private var pendingItemId: String?
+    private var activeHasHighRes = false
     private var isVisible = false
 
     private static let shadowPad: CGFloat = 16
 
     private init() {}
+
+    private func setPendingItemId(_ id: String?) {
+        stateLock.lock()
+        _pendingItemId = id
+        stateLock.unlock()
+    }
+
+    private func currentPendingItemId() -> String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _pendingItemId
+    }
+
+    /// 可单元测试的过期解码拦截不变量：鼠标滑走后立刻跳过过时的 5K PNG 解码，零排队阻塞
+    static func shouldSkipStaleDecode(requestedItemId: String, currentPendingItemId: String?) -> Bool {
+        currentPendingItemId != requestedItemId
+    }
+
+    func isShowing(itemId: String) -> Bool {
+        isVisible && activeItemId == itemId
+    }
+
+    /// 浮窗打开剪贴板页时在后台低优先级预热前 6 张图片，悬停最近截图实现 0ms 秒出高清
+    func prewarm(items: [ClipboardItem]) {
+        let candidates = items.filter { $0.kind == .image }.prefix(6)
+        guard !candidates.isEmpty else { return }
+        let snapshots: [(id: String, cacheKey: String, url: URL)] = candidates.compactMap { item in
+            guard let url = item.imageURL else { return nil }
+            let key = "\(item.id):\(item.imageFilename ?? "")"
+            return (item.id, key, url)
+        }
+        prewarmQueue.async { [weak self] in
+            guard let self else { return }
+            for entry in snapshots {
+                let nsKey = entry.cacheKey as NSString
+                if self.imageCache.object(forKey: nsKey) != nil { continue }
+                guard let decoded = Self.loadDownsampledImage(at: entry.url, maxPixelSize: 780) else { continue }
+                let approxCost = Int(max(1, decoded.size.width * decoded.size.height * 4))
+                self.imageCache.setObject(decoded, forKey: nsKey, cost: approxCost)
+            }
+        }
+    }
 
     /// 可单元测试的纯悬浮预览定位不变量：
     /// 1) 优先贴主浮窗左侧弹出（card.maxX <= panelFrame.minX）；
@@ -107,19 +163,20 @@ final class ClipboardHoverPreviewController {
         hideWork?.cancel()
         hideWork = nil
 
-        if activeItemId == item.id && isVisible {
+        if activeItemId == item.id && isVisible && activeHasHighRes {
+            setPendingItemId(item.id)
             return
         }
 
         showWork?.cancel()
-        pendingItemId = item.id
-        let delay: TimeInterval = isVisible ? 0.02 : 0.11
+        setPendingItemId(item.id)
+        let delay: TimeInterval = isVisible ? 0.0 : 0.045
 
         let work = DispatchWorkItem { [weak self] in
             self?.prepareAndPresent(item: item)
         }
         showWork = work
-        if delay <= 0.02 {
+        if delay <= 0.001 {
             DispatchQueue.main.async(execute: work)
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -127,17 +184,18 @@ final class ClipboardHoverPreviewController {
     }
 
     func scheduleHide(forItemId itemId: String) {
-        if pendingItemId == itemId {
+        if currentPendingItemId() == itemId {
             showWork?.cancel()
             showWork = nil
-            pendingItemId = nil
+            setPendingItemId(nil)
         }
         guard activeItemId == itemId || isVisible else { return }
 
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.pendingItemId == nil || self.pendingItemId == itemId {
+            let pending = self.currentPendingItemId()
+            if pending == nil || pending == itemId {
                 self.hideImmediately()
             }
         }
@@ -150,8 +208,9 @@ final class ClipboardHoverPreviewController {
         showWork = nil
         hideWork?.cancel()
         hideWork = nil
-        pendingItemId = nil
+        setPendingItemId(nil)
         activeItemId = nil
+        activeHasHighRes = false
         isVisible = false
         if let panel, panel.isVisible {
             panel.orderOut(nil)
@@ -173,23 +232,32 @@ final class ClipboardHoverPreviewController {
     }
 
     private func prepareAndPresent(item: ClipboardItem) {
-        guard pendingItemId == item.id, canPresentNow() else { return }
+        guard currentPendingItemId() == item.id, canPresentNow() else { return }
 
         let cacheKey = "\(item.id):\(item.imageFilename ?? "")" as NSString
         if let cached = imageCache.object(forKey: cacheKey) {
-            present(item: item, image: cached)
+            present(item: item, image: cached, isHighRes: true)
             return
         }
 
+        // 渐进式 0ms 瞬显：高清预览图未命中缓存时，先拿列表已解码的缩略图瞬间弹出，随后后台无感替换成 780px 高清图
+        if let instantThumb = ClipboardMonitor.shared.cachedThumbnail(for: item) {
+            present(item: item, image: instantThumb, isHighRes: false)
+        }
+
         guard let url = item.imageURL else { return }
+        let requestedId = item.id
         decodeQueue.async { [weak self] in
             guard let self else { return }
+            guard !Self.shouldSkipStaleDecode(requestedItemId: requestedId, currentPendingItemId: self.currentPendingItemId()) else {
+                return
+            }
             guard let decoded = Self.loadDownsampledImage(at: url, maxPixelSize: 780) else { return }
-            let approxCost = Int(decoded.size.width * decoded.size.height * 4)
+            let approxCost = Int(max(1, decoded.size.width * decoded.size.height * 4))
             self.imageCache.setObject(decoded, forKey: cacheKey, cost: approxCost)
             DispatchQueue.main.async {
-                guard self.pendingItemId == item.id, self.canPresentNow() else { return }
-                self.present(item: item, image: decoded)
+                guard self.currentPendingItemId() == requestedId, self.canPresentNow() else { return }
+                self.present(item: item, image: decoded, isHighRes: true)
             }
         }
     }
@@ -210,7 +278,7 @@ final class ClipboardHoverPreviewController {
         return NSImage(contentsOf: url)
     }
 
-    private func present(item: ClipboardItem, image: NSImage) {
+    private func present(item: ClipboardItem, image: NSImage, isHighRes: Bool) {
         guard let panelFrame = FloatingPanelController.shared.panelFrame else { return }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(panelFrame) })
@@ -235,6 +303,7 @@ final class ClipboardHoverPreviewController {
         let pad = Self.shadowPad
         let windowRect = cardRect.insetBy(dx: -pad, dy: -pad)
 
+        let isSameItemUpgrade = (activeItemId == item.id && isVisible)
         renderState.item = item
         renderState.image = image
         renderState.cardSize = cardRect.size
@@ -248,11 +317,11 @@ final class ClipboardHoverPreviewController {
         }
 
         let wasVisible = isVisible
-        let p: NSPanel
+        let p: HoverPreviewFloatingPanel
         if let existing = panel {
             p = existing
         } else {
-            p = NSPanel(
+            p = HoverPreviewFloatingPanel(
                 contentRect: windowRect,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
@@ -272,7 +341,14 @@ final class ClipboardHoverPreviewController {
         }
 
         activeItemId = item.id
+        activeHasHighRes = isHighRes
         isVisible = true
+
+        // 同条目从瞬显缩略图升级为高清图时仅原地换图，不重复触发位移动画避免闪烁
+        if isSameItemUpgrade {
+            p.orderFrontRegardless()
+            return
+        }
 
         if wasVisible {
             NSAnimationContext.runAnimationGroup { ctx in

@@ -236,12 +236,16 @@ final class PinWindowController: NSObject {
         }
     }
 
+    private static let saveFilenameFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyyMMdd_HHmmss"
+        return df
+    }()
+
     private func savePNG() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd_HHmmss"
-        panel.nameFieldStringValue = "SnapClip_\(df.string(from: Date())).png"
+        panel.nameFieldStringValue = "SnapClip_\(Self.saveFilenameFormatter.string(from: Date())).png"
         panel.directoryURL = URL(fileURLWithPath: AppSettings.shared.screenshotSaveDirectory)
 
         NSApp.activate(ignoringOtherApps: true)

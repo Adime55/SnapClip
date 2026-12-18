@@ -66,6 +66,12 @@ struct ClipboardTabView: View {
                 }
             }
         }
+        .onAppear {
+            ClipboardHoverPreviewController.shared.prewarm(items: filtered)
+        }
+        .onChange(of: monitor.items.first?.id) { _, _ in
+            ClipboardHoverPreviewController.shared.prewarm(items: filtered)
+        }
         .onChange(of: viewModel.selectedClipboardFilter) { _, _ in
             ClipboardHoverPreviewController.shared.hideImmediately()
             LiquidGlassContextMenuController.shared.dismiss()
@@ -254,6 +260,18 @@ private struct ClipboardRowView: View {
                     onClick: onTapRow,
                     onHoverChanged: { inside in
                         isContentHovered = inside
+                        if item.kind == .image {
+                            if inside {
+                                ClipboardHoverPreviewController.shared.scheduleShow(item: item)
+                            } else if !isOuterHovered {
+                                ClipboardHoverPreviewController.shared.scheduleHide(forItemId: item.id)
+                            }
+                        }
+                    },
+                    onHoverActiveHeartbeat: {
+                        if item.kind == .image && !ClipboardHoverPreviewController.shared.isShowing(itemId: item.id) {
+                            ClipboardHoverPreviewController.shared.scheduleShow(item: item)
+                        }
                     }
                 )
             )
@@ -315,6 +333,9 @@ private struct ClipboardRowView: View {
             }
         }
         .onDisappear {
+            // 浮窗隐藏/行销毁时强制清空残留悬停态，彻底杜绝下次呼出浮窗滑回同行时 .onChange(of: isHovered) 不触发
+            isOuterHovered = false
+            isContentHovered = false
             if item.kind == .image {
                 ClipboardHoverPreviewController.shared.scheduleHide(forItemId: item.id)
             }
@@ -421,6 +442,7 @@ private struct ClipboardRowNativeInteractionView: NSViewRepresentable {
     let item: ClipboardItem
     let onClick: () -> Void
     let onHoverChanged: (Bool) -> Void
+    let onHoverActiveHeartbeat: () -> Void
 
     func makeNSView(context: Context) -> ClipboardRowInteractionNSView {
         let view = ClipboardRowInteractionNSView()
@@ -436,20 +458,31 @@ private struct ClipboardRowNativeInteractionView: NSViewRepresentable {
         view.item = item
         view.onClick = onClick
         view.onHoverChanged = onHoverChanged
+        view.onHoverActiveHeartbeat = onHoverActiveHeartbeat
     }
 
     final class ClipboardRowInteractionNSView: NSView, NSDraggingSource {
         var item: ClipboardItem?
         var onClick: (() -> Void)?
         var onHoverChanged: ((Bool) -> Void)?
+        var onHoverActiveHeartbeat: (() -> Void)?
 
         private var mouseDownPoint: NSPoint = .zero
         private var mouseDownEvent: NSEvent?
         private var didStartDrag = false
+        private var isPointerInside = false
         private var trackingArea: NSTrackingArea?
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil && isPointerInside {
+                isPointerInside = false
+                onHoverChanged?(false)
+            }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -458,7 +491,7 @@ private struct ClipboardRowNativeInteractionView: NSViewRepresentable {
             }
             let area = NSTrackingArea(
                 rect: bounds,
-                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                 owner: self,
                 userInfo: nil
             )
@@ -467,10 +500,21 @@ private struct ClipboardRowNativeInteractionView: NSViewRepresentable {
         }
 
         override func mouseEntered(with event: NSEvent) {
+            isPointerInside = true
             onHoverChanged?(true)
         }
 
+        override func mouseMoved(with event: NSEvent) {
+            if !isPointerInside {
+                isPointerInside = true
+                onHoverChanged?(true)
+            } else {
+                onHoverActiveHeartbeat?()
+            }
+        }
+
         override func mouseExited(with event: NSEvent) {
+            isPointerInside = false
             onHoverChanged?(false)
         }
 
@@ -677,10 +721,14 @@ private struct ClipboardRowNativeInteractionView: NSViewRepresentable {
     }
 }
 
-/// 异步 160px 下采样缩略图视图：滚动剪贴板绝不在主线程解码原图 PNG
+/// 异步 160px 下采样缩略图视图：滚动剪贴板绝不在主线程解码原图 PNG，并在刚截屏落盘竞态时自动重试一次防空白图标
 private struct AsyncClipboardThumbnail: View {
     let item: ClipboardItem
     @State private var thumb: NSImage?
+
+    private var taskKey: String {
+        "\(item.id):\(item.imageFilename ?? "")"
+    }
 
     var body: some View {
         ZStack {
@@ -702,11 +750,31 @@ private struct AsyncClipboardThumbnail: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(Color.primary.opacity(0.10), lineWidth: 0.6)
         )
-        .onAppear {
-            if thumb == nil, ClipboardMonitor.shared.cachedThumbnail(for: item) == nil {
+        .task(id: taskKey) {
+            if let cached = ClipboardMonitor.shared.cachedThumbnail(for: item) {
+                thumb = cached
+                return
+            }
+            thumb = nil
+            let firstAttempt: NSImage? = await withCheckedContinuation { continuation in
                 ClipboardMonitor.shared.loadThumbnailAsync(for: item) { loaded in
-                    self.thumb = loaded
+                    continuation.resume(returning: loaded)
                 }
+            }
+            if let firstAttempt {
+                thumb = firstAttempt
+                return
+            }
+            // 若刚截图/微信图片仍在后台写盘，140ms 后自动静默重试一次，避免永久显示灰占位图标
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            let retryAttempt: NSImage? = await withCheckedContinuation { continuation in
+                ClipboardMonitor.shared.loadThumbnailAsync(for: item) { loaded in
+                    continuation.resume(returning: loaded)
+                }
+            }
+            if let retryAttempt {
+                thumb = retryAttempt
             }
         }
     }

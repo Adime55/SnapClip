@@ -81,6 +81,10 @@ final class RecordingCoordinator: ObservableObject {
             }
         }
 
+        // 选区态互斥：若正在截图遮罩态，先自动退出截图避免两层全屏遮罩打架
+        if ScreenshotCoordinator.shared.isActive {
+            ScreenshotCoordinator.shared.cancelCapture()
+        }
         FloatingPanelController.shared.hideIfVisible()
         RecordingPreviewWindowController.shared.dismissIfOpen()
 
@@ -348,6 +352,10 @@ final class RecordingCoordinator: ObservableObject {
             }
         }
 
+        // 选区态互斥：若正在截图遮罩态，先自动退出截图避免两层全屏遮罩打架
+        if ScreenshotCoordinator.shared.isActive {
+            ScreenshotCoordinator.shared.cancelCapture()
+        }
         FloatingPanelController.shared.hideIfVisible()
         RecordingPreviewWindowController.shared.dismissIfOpen()
 

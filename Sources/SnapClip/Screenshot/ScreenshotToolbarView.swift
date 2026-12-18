@@ -101,7 +101,7 @@ struct ScreenshotToolbarView: View {
 
             ToolbarIconButton(systemImage: "doc.text.viewfinder", help: "原地识别图片文字 (O)", badgeText: "O", action: onOCR)
             ToolbarIconButton(systemImage: TranslationService.translateSymbolName, help: "识别并一键对照翻译 (T)", badgeText: "T", action: onTranslate)
-            ToolbarIconButton(systemImage: "pin", help: "贴图置顶到屏幕", action: onPin)
+            ToolbarIconButton(systemImage: "pin", help: "贴图置顶到屏幕 (P)", badgeText: "P", action: onPin)
             ToolbarIconButton(systemImage: "square.and.arrow.down", help: "保存为 PNG 图片 (⌘S)", action: onSave)
 
             barDivider

@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="轻匣"
-VERSION="1.0.0"
+VERSION="1.0.1"
 DIST_DIR="${PROJECT_DIR}/dist"
 STAGE_DMG_DIR="${PROJECT_DIR}/.build/dmg_stage"
 STAGE_APP="${PROJECT_DIR}/.build/${APP_NAME}.app"
@@ -21,7 +21,7 @@ ditto "${STAGE_APP}" "${STAGE_DMG_DIR}/${APP_NAME}.app"
 ln -s /Applications "${STAGE_DMG_DIR}/Applications"
 
 cat > "${STAGE_DMG_DIR}/安装与使用说明.txt" <<'README'
-轻匣 (SnapClip) v1.0.0 — macOS 原生截图 · 录屏 · 剪贴板 · 快捷短语四合一工具
+轻匣 (SnapClip) v1.0.1 — macOS 原生截图 · 录屏 · 剪贴板 · 快捷短语四合一工具
 支持系统：macOS 14.0 及以上（Apple Silicon M 系列与 Intel Mac 通用）
 开源地址：https://github.com/Adime55/SnapClip
 
