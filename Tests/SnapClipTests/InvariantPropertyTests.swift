@@ -927,4 +927,86 @@ final class InvariantPropertyTests: XCTestCase {
         XCTAssertEqual(gate.droppedFrameCount, 0)
         XCTAssertTrue(gate.tryAcquire())
     }
+
+    // MARK: - INV-23: Dual-layer HotkeyManager CGEventTap matching/dedup & Pin window drag origin math
+
+    func testDualLayerHotkeyMatchingDedupAndPinWindowDragOrigin() {
+        let bindings: [HotkeyBinding] = [
+            HotkeyBinding(spec: .defaultScreenshot, action: .global(.screenshot)),
+            HotkeyBinding(spec: .defaultRecording, action: .global(.screenRecording)),
+            HotkeyBinding(spec: .defaultClipboard, action: .global(.clipboard)),
+            HotkeyBinding(spec: .defaultPhraseAlt, action: .global(.phraseAlt)),
+            HotkeyBinding(
+                spec: ShortcutSpec(keyCode: 14, modifiers: NSEvent.ModifierFlags.option.rawValue),
+                action: .phrase("phrase-email")
+            )
+        ]
+
+        // 1. ⌥1 在干净状态、开启大写锁定 CapsLock、附加 Fn/小键盘位时均必须 100% 命中截图
+        XCTAssertEqual(
+            HotkeyManager.matchKeyEvent(keyCode: 18, modifiers: [.option], bindings: bindings),
+            .global(.screenshot)
+        )
+        XCTAssertEqual(
+            HotkeyManager.matchKeyEvent(keyCode: 18, modifiers: [.option, .capsLock, .function, .numericPad], bindings: bindings),
+            .global(.screenshot)
+        )
+        XCTAssertEqual(
+            HotkeyManager.matchKeyEvent(keyCode: 19, modifiers: [.option], bindings: bindings),
+            .global(.screenRecording)
+        )
+        XCTAssertEqual(
+            HotkeyManager.matchKeyEvent(keyCode: 18, modifiers: [.command], bindings: bindings),
+            .global(.clipboard)
+        )
+        XCTAssertEqual(
+            HotkeyManager.matchKeyEvent(keyCode: 14, modifiers: [.option, .capsLock], bindings: bindings),
+            .phrase("phrase-email")
+        )
+
+        // 2. 额外修饰键（如 ⌘⌥1）或普通打字绝不可误触发
+        XCTAssertNil(HotkeyManager.matchKeyEvent(keyCode: 18, modifiers: [.command, .option], bindings: bindings))
+        XCTAssertNil(HotkeyManager.matchKeyEvent(keyCode: 18, modifiers: [], bindings: bindings))
+
+        // 3. CGEventTap + Carbon 双引擎防双触发去重不变量（150ms 内去重，超过 150ms 或不同动作立即放行）
+        XCTAssertTrue(
+            HotkeyManager.shouldSuppressDuplicateTrigger(
+                lastAction: .global(.screenshot),
+                lastTimestamp: 10.00,
+                nextAction: .global(.screenshot),
+                now: 10.04
+            )
+        )
+        XCTAssertFalse(
+            HotkeyManager.shouldSuppressDuplicateTrigger(
+                lastAction: .global(.screenshot),
+                lastTimestamp: 10.00,
+                nextAction: .global(.clipboard),
+                now: 10.04
+            )
+        )
+        XCTAssertFalse(
+            HotkeyManager.shouldSuppressDuplicateTrigger(
+                lastAction: .global(.screenshot),
+                lastTimestamp: 10.00,
+                nextAction: .global(.screenshot),
+                now: 10.20
+            )
+        )
+
+        // 4. 贴图窗口自由拖拽坐标原点计算（正向/负向/跨屏零漂移）
+        let movedRightUp = PinWindowController.computeDraggedWindowOrigin(
+            initialOrigin: NSPoint(x: 320, y: 240),
+            dragStartMouse: NSPoint(x: 400, y: 300),
+            currentMouse: NSPoint(x: 560, y: 410)
+        )
+        XCTAssertEqual(movedRightUp, NSPoint(x: 480, y: 350))
+
+        let movedCrossDisplay = PinWindowController.computeDraggedWindowOrigin(
+            initialOrigin: NSPoint(x: 100, y: 500),
+            dragStartMouse: NSPoint(x: 150, y: 550),
+            currentMouse: NSPoint(x: -250, y: 350)
+        )
+        XCTAssertEqual(movedCrossDisplay, NSPoint(x: -300, y: 300))
+    }
 }

@@ -55,6 +55,18 @@ final class PinWindowController: NSObject {
     private var zoomScale: CGFloat = 1.0
     private var windowOpacity: CGFloat = 1.0
 
+    /// 可单元测试的贴图窗口拖拽原点纯计算（避免依赖脆弱的 NSImageView isMovableByWindowBackground）
+    static func computeDraggedWindowOrigin(
+        initialOrigin: NSPoint,
+        dragStartMouse: NSPoint,
+        currentMouse: NSPoint
+    ) -> NSPoint {
+        NSPoint(
+            x: (initialOrigin.x + (currentMouse.x - dragStartMouse.x)).rounded(),
+            y: (initialOrigin.y + (currentMouse.y - dragStartMouse.y)).rounded()
+        )
+    }
+
     init(cgImage: CGImage, initialScreenRect: NSRect?, onClosed: @escaping (UUID) -> Void) {
         self.cgImage = cgImage
         self.onClosed = onClosed
@@ -290,10 +302,16 @@ private struct PinHoverToolbarView: View {
     }
 }
 
+/// 不拦截鼠标事件的贴图画布：让点击与拖拽 100% 穿透给 PinContentView，彻底解决 NSImageView 吞事件导致贴图无法拖动的问题
+private final class NonInteractivePinImageView: NSImageView {
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private final class PinContentView: NSView {
     private let image: NSImage
     private let cgImage: CGImage
-    private let imageView = NSImageView()
+    private let imageView = NonInteractivePinImageView()
     private let hudLabel = NSTextField(labelWithString: "")
     private let toolbarState = PinToolbarState()
     private var hoverBarHost: NSHostingView<PinHoverToolbarView>?
@@ -301,6 +319,9 @@ private final class PinContentView: NSView {
     private var ocrTask: Task<Void, Never>?
     private var hudHideWork: DispatchWorkItem?
     private var trackingAreaRef: NSTrackingArea?
+    private var isDraggingWindow = false
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartOrigin: NSPoint = .zero
 
     var onDoubleClick: (() -> Void)?
     var onScrollZoom: ((CGFloat, Bool) -> Void)?
@@ -380,6 +401,7 @@ private final class PinContentView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { !isLiveTextActive }
 
     @MainActor
     func enableInPlaceOCR(completion: @escaping (Bool) -> Void) {
@@ -443,6 +465,9 @@ private final class PinContentView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if !isLiveTextActive && !isDraggingWindow {
+            NSCursor.openHand.set()
+        }
         if let host = hoverBarHost {
             host.wantsLayer = true
             host.alphaValue = 1.0
@@ -459,6 +484,9 @@ private final class PinContentView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if !isDraggingWindow {
+            NSCursor.arrow.set()
+        }
         if let host = hoverBarHost {
             host.wantsLayer = true
             if let layer = host.layer {
@@ -475,11 +503,49 @@ private final class PinContentView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
-        if !isLiveTextActive && event.clickCount == 2 {
+        if isLiveTextActive {
+            super.mouseDown(with: event)
+            return
+        }
+        if event.clickCount == 2 {
+            isDraggingWindow = false
             onDoubleClick?()
             return
         }
-        super.mouseDown(with: event)
+        // 原生 120Hz 窗口原点拖拽：不依赖易失效的 NSImageView/NSPanel 背景拖动，跨屏零延迟且不干扰双击关闭
+        if let window {
+            isDraggingWindow = true
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = window.frame.origin
+            NSCursor.closedHand.set()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDraggingWindow, !isLiveTextActive, let window else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let nextOrigin = PinWindowController.computeDraggedWindowOrigin(
+            initialOrigin: dragStartOrigin,
+            dragStartMouse: dragStartMouse,
+            currentMouse: NSEvent.mouseLocation
+        )
+        window.setFrameOrigin(nextOrigin)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingWindow {
+            isDraggingWindow = false
+            let pt = convert(event.locationInWindow, from: nil)
+            if bounds.contains(pt) && !isLiveTextActive {
+                NSCursor.openHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+            return
+        }
+        super.mouseUp(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {

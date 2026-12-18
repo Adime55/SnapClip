@@ -16,12 +16,16 @@ final class PermissionsService: ObservableObject {
         let ax = AXIsProcessTrusted()
         let sr = CGPreflightScreenCaptureAccess()
         if Thread.isMainThread {
+            let axBecameGranted = !self.accessibilityGranted && ax
             if self.accessibilityGranted != ax { self.accessibilityGranted = ax }
             if self.screenRecordingGranted != sr { self.screenRecordingGranted = sr }
+            if axBecameGranted { HotkeyManager.shared.ensureEventTapIfPermitted() }
         } else {
             DispatchQueue.main.async {
+                let axBecameGranted = !self.accessibilityGranted && ax
                 if self.accessibilityGranted != ax { self.accessibilityGranted = ax }
                 if self.screenRecordingGranted != sr { self.screenRecordingGranted = sr }
+                if axBecameGranted { HotkeyManager.shared.ensureEventTapIfPermitted() }
             }
         }
     }
